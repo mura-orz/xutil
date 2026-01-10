@@ -43,10 +43,6 @@ namespace log {
 
 #if ! defined(xxx_no_logging)
 
-namespace {
-std::regex const function_name_re{R"((?:[-A-Za-z_0-9<>{}:,.]+ )*(?:`?[A-Za-z_<{][-A-Za-z_0-9<>{}'}]*::)*(~?[A-Za-z_][A-Za-z_0-9<>{} ]*) ?\(.*$)"};
-}
-
 logger_t::logger_t(level_t level, std::filesystem::path const& path, std::string_view const logger, bool console, bool daily) :
 	level_{level}, path_{}, logger_{logger}, console_{console}, daily_{}, ofs_{}, mutex_{}, file_mutex_{}, console_mutex_{} {
 	set_path(path, daily);
@@ -68,6 +64,11 @@ void logger_t::log_(level_t level, std::optional<std::source_location> const& po
 
 	auto const filename{pos ? std::filesystem::path{pos->file_name()}.filename().string() : ""s};
 
+	std::string function_name;
+	if (pos) {
+		function_name = format_function_name_(pos->function_name());
+	}
+
 	std::ostringstream oss;
 
 	std::tm lt{};
@@ -85,8 +86,7 @@ void logger_t::log_(level_t level, std::optional<std::source_location> const& po
 		oss << std::setfill('_') << std::setw(5) << std::hex << std::uppercase << std::this_thread::get_id() << std::dec;
 		if (pos) {
 			std::cmatch result;
-			oss << "{" << filename << ':' << std::setw(5) << std::setfill('_') << pos->line() << "} ";
-			oss << (std::regex_match(pos->function_name(), result, function_name_re) ? result.str(1) : pos->function_name()) << " ";
+			oss << "{" << filename << ':' << std::setw(5) << std::setfill('_') << pos->line() << "} " << function_name << " ";
 		}
 		oss << message;
 	}
@@ -185,10 +185,8 @@ void logger_t::get_local_now_(std::chrono::system_clock::time_point const& now, 
 #elif defined(xxx_posix)
 	::localtime_r(&tt, &tm);
 #else
-	{
-		std::lock_guard lock{mutex_};
-		tm = *std::localtime(&tt);
-	}
+	std::lock_guard lock{mutex_};
+	tm = *std::localtime(&tt);
 #endif
 }
 
@@ -264,10 +262,35 @@ void logger_t::set_path(std::filesystem::path const& path, bool daily) {
 	}
 }
 
+
+namespace {
+std::regex const cdecl_function_name_re{R"(^.*__cdecl ([^(]*).*$)"};
+std::regex const function_name_re{R"(^(?:[^ ]+[ ]+)*((?:[A-Za-z_<'][-A-Za-z_0-9<>' ]*::)*(?:[A-Za-z_<'~][A-Za-z_0-9<>' ]*))\(.*$)"};
+
+std::unique_ptr<std::unordered_map<std::string_view, std::string>>	function_name_cache_s;
+
 std::once_flag																logger_once_s;
 std::mutex																	loggers_mutex_s;
 std::unique_ptr<std::unordered_map<std::string, std::unique_ptr<logger_t>>> loggers_s;
 // static instance of std::unordered_map might crash if this logger is used in another static instance.
+}
+
+std::string
+logger_t::format_function_name_(std::string_view const& fn) {
+	if (auto const cache = function_name_cache_s->find(fn); cache != function_name_cache_s->end()) {
+		return cache->second;
+	}
+	std::string s;
+	if (std::match_results<std::string_view::const_iterator> m; std::regex_match(fn.cbegin(), fn.cend(), m, cdecl_function_name_re)) {
+		s = m.str(1);
+	} else if (std::regex_match(fn.cbegin(), fn.cend(), m, function_name_re)) {
+		s = m.str(1);
+	} else {
+		s = std::string{fn};
+	}
+	(*function_name_cache_s)[fn] = s;
+	return s;
+}
 
 void add_logger(std::string const& tag, level_t level, std::filesystem::path const& path, std::string_view const logger, bool console) {
 	validate_argument(! tag.empty());
@@ -278,6 +301,7 @@ void add_logger(std::string const& tag, level_t level, std::filesystem::path con
 		std::lock_guard lock{loggers_mutex_s};
 		if (! loggers_s) loggers_s = std::make_unique<std::unordered_map<std::string, std::unique_ptr<logger_t>>>();
 		if (! loggers_s->contains("")) { loggers_s->insert(std::make_pair("", std::make_unique<logger_t>())); }
+		if (! function_name_cache_s) function_name_cache_s = std::make_unique<std::unordered_map<std::string_view, std::string>>();
 	});
 
 	auto itr{loggers_s->find(tag)};
@@ -293,6 +317,7 @@ void remove_logger(std::string const& tag) {
 		std::lock_guard lock{loggers_mutex_s};
 		if (! loggers_s) loggers_s = std::make_unique<std::unordered_map<std::string, std::unique_ptr<logger_t>>>();
 		if (! loggers_s->contains("")) { loggers_s->insert(std::make_pair("", std::make_unique<logger_t>())); }
+		if (! function_name_cache_s) function_name_cache_s = std::make_unique<std::unordered_map<std::string_view, std::string>>();
 	});
 
 	std::lock_guard lock{loggers_mutex_s};
@@ -307,6 +332,7 @@ logger_t& logger(std::string const& tag) {
 		std::lock_guard lock{loggers_mutex_s};
 		if (! loggers_s) loggers_s = std::make_unique<std::unordered_map<std::string, std::unique_ptr<logger_t>>>();
 		if (! loggers_s->contains("")) { loggers_s->insert(std::make_pair("", std::make_unique<logger_t>())); }
+		if (! function_name_cache_s) function_name_cache_s = std::make_unique<std::unordered_map<std::string_view, std::string>>();
 	});
 
 	std::lock_guard lock{loggers_mutex_s};

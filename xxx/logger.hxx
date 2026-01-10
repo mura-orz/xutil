@@ -405,6 +405,8 @@ public:
 		level_{level_t::Info}, path_{}, logger_{}, console_{true}, daily_{}, ofs_{}, mutex_{}, file_mutex_{}, console_mutex_{} {}
 
 private:
+	static std::string format_function_name_(std::string_view const& fn);
+
 	void log_(level_t level, std::optional<std::source_location> const& pos, std::string_view const message);
 	void get_local_now_(std::chrono::system_clock::time_point const& now, std::tm& tm) const;
 	void open_logfile_(std::filesystem::path const& path, std::optional<std::tm> const& lt);
