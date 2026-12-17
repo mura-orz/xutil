@@ -252,6 +252,7 @@ inline std::string
 cat([[maybe_unused]] Args... args) {
 #if ! defined(xxx_no_logging)
 	std::ostringstream oss;
+	oss.imbue(std::locale::classic());
 	if constexpr (0 < sizeof...(args)) {
 		impl::dump_(oss, args...);
 	}
