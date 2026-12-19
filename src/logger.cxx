@@ -70,6 +70,7 @@ void logger_t::log_(level_t level, std::optional<std::source_location> const& po
 	}
 
 	std::ostringstream oss;
+	oss.imbue(std::locale::classic());
 
 	std::tm lt{};
 	{
